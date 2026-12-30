@@ -11,6 +11,19 @@ pool.on('connect', client => client.query('SET search_path TO app_organizer, pub
 const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/androidpublisher','https://www.googleapis.com/auth/playintegrity']});
 const app=express();
 app.disable('x-powered-by');
+// Capacitor Android runs the web UI in a WebView origin. Allow the app to
+// call this API and answer the browser's preflight request for Authorization.
+app.use((req,res,next)=>{
+ const origin=req.get('Origin');
+ if(origin) {
+  res.setHeader('Access-Control-Allow-Origin',origin);
+  res.setHeader('Vary','Origin');
+ }
+ res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, Idempotency-Key');
+ res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
+ if(req.method==='OPTIONS') return res.sendStatus(204);
+ next();
+});
 app.use(express.json({limit:'24kb'}));
 class Fault extends Error { constructor(code,status=400){super(code);this.status=status;} }
 const fail=(code,status)=>{throw new Fault(code,status)};
