@@ -57,4 +57,10 @@ class PrivateStorePlugin : Plugin() {
             call.resolve()
         } catch(e: Exception) { call.reject("SHARE_FAILED",e) }
     }
+    @PluginMethod fun shareText(call: PluginCall) {
+        val text=call.getString("text") ?: return call.reject("TEXT_REQUIRED")
+        val intent=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,text)
+        activity.runOnUiThread { activity.startActivity(Intent.createChooser(intent,"초대 링크 보내기")) }
+        call.resolve()
+    }
 }

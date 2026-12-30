@@ -11,11 +11,13 @@ interface AppManager {
 }
 interface Monetization {
  installReferrer():Promise<{available?:boolean;code?:string}>;
- consent():Promise<{canRequestAds:boolean}>;
+ consent():Promise<{canRequestAds:boolean;privacyRequired:boolean}>;
+ privacy():Promise<{canRequestAds:boolean;privacyRequired:boolean}>;
  identity():Promise<{appSetId:string;scope:number}>;
  integrity(v:{nonce:string}):Promise<{token:string}>;
- reward(v:{unitId:string;customData:string}):Promise<{earned:boolean}>;
- buy(v:{accountHash:string}):Promise<{purchaseToken:string}>;
+ reward(v:{internal:boolean;customData?:string}):Promise<{earned:boolean}>;
+ product():Promise<{price:string}>;
+ buy(v:{accountHash:string;price:string}):Promise<{purchaseToken:string}>;
  restore():Promise<{tokens:string[]}>;
 }
 interface PrivateStore {read():Promise<{value?:string}>;write(v:{value:string}):Promise<void>;share(v:{png:string}):Promise<void>;shareText(v:{text:string}):Promise<void>}

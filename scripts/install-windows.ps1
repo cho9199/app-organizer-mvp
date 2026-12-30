@@ -12,7 +12,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "npm ci 실패" }
   & npm.cmd run android:setup
   if ($LASTEXITCODE -ne 0) { throw "Android 설정 실패" }
-  & npm.cmd run build
+  if ($BuildDebug) { & npm.cmd run build:internal } else { & npm.cmd run build }
   if ($LASTEXITCODE -ne 0) { throw "웹 빌드 실패" }
   & npm.cmd run android:sync
   if ($LASTEXITCODE -ne 0) { throw "동기화 실패" }

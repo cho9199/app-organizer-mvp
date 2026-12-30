@@ -1,0 +1,18 @@
+// Google demo identifiers are confined to debug and explicitly internal builds.
+def demo = project.findProperty('organizerInternal') == 'true'
+def configureAds = { variant, test ->
+    variant.manifestPlaceholders['admobAppId'] = test ?
+        'ca-app-pub-3940256099942544~3347511713' : 'ca-app-pub-7200030200292009~2387627516'
+    variant.buildConfigField 'boolean', 'TEST_ADS', test.toString()
+    variant.buildConfigField 'String', 'REWARD_UNIT', test ?
+        '"ca-app-pub-3940256099942544/5224354917"' : '"ca-app-pub-7200030200292009/8835284664"'
+    variant.buildConfigField 'String', 'DEMO_ALTERNATE', test ?
+        '"ca-app-pub-3940256099942544/5354046379"' : '""'
+}
+android {
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug { configureAds(delegate, true) }
+        release { configureAds(delegate, demo) }
+    }
+}
