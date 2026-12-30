@@ -44,8 +44,8 @@ function render(){
 }
 async function refresh(){loading=true;render();try{const r=await manager.list();apps=r.apps;usage=r.usageAllowed;selected=new Set([...selected].filter(p=>apps.some(a=>a.packageName===p&&!a.protected)));}finally{loading=false;render();}}
 async function syncStatus(){if(!configured)return;try{status=await api<Status>('/v1/entitlements/status');statusAt=Date.now();}catch{status=undefined;}render();}
-async function register(){
- if(status && Date.now()-statusAt<300000) return {code:status.code};
+async function register(force=false){
+ if(!force && status?.code && Date.now()-statusAt<300000) return {code:status.code};
  if(!configured){
   const saved=localStorage.getItem('localInviteCode');
   const code=saved||('LOCAL-'+crypto.randomUUID().slice(0,6).toUpperCase());
@@ -58,6 +58,14 @@ async function register(){
 function showError(e:unknown){message=e instanceof Error?e.message:String(e);render();}
 async function authorize(){
  if(!configured) throw Error('일괄 정리에 서버 설정이 필요합니다');
+ // The batch endpoint needs the same device registration as referrals and purchases.
+ try { await api('/v1/batch/authorize',{}); return; }
+ catch(e){
+  if(!(e instanceof Error)) throw e;
+  if(e.message==='DEVICE_REQUIRED') { await register(true); }
+  else if(e.message==='REWARD_REQUIRED') { /* continue to reward flow */ }
+  else throw e;
+ }
  try{await api('/v1/batch/authorize',{});return;}catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
  const saved=JSON.parse(localStorage.getItem('pendingReward')||'null') as {nonce:string;at:number}|null;
  let customData=saved && Date.now()-saved.at<1200000?saved.nonce:'';
@@ -175,7 +183,7 @@ async function init(){
   await syncStatus();
   // Attempt qualification only for a previously claimed invite.
   if(localStorage.getItem('claimPending')==='1'){
-   try{await api('/v1/referrals/qualify',await proof('qualify'));localStorage.removeItem('claimPending');await syncStatus();}catch{}
+   try{await register();await api('/v1/referrals/qualify',await proof('qualify'));localStorage.removeItem('claimPending');await syncStatus();}catch{}
   }
  }
 }

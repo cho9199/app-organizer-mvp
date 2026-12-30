@@ -42,7 +42,11 @@ class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
         IntegrityManagerFactory.create(context).requestIntegrityToken(
             IntegrityTokenRequest.builder().setNonce(nonce).build())
             .addOnSuccessListener { call.resolve(JSObject().put("token",it.token())) }
-            .addOnFailureListener { call.reject("INTEGRITY_UNAVAILABLE",it) }
+            .addOnFailureListener { error ->
+                val code = (error as? IntegrityServiceException)?.errorCode
+                android.util.Log.w("AppIntegrity", "Token request failed, code=$code", error)
+                call.reject(if (code != null) "INTEGRITY_UNAVAILABLE ($code)" else "INTEGRITY_UNAVAILABLE", error)
+            }
     }
     @PluginMethod fun reward(call: PluginCall) {
         val unit = call.getString("unitId") ?: return call.reject("UNIT_REQUIRED")
