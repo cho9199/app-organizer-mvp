@@ -3,7 +3,7 @@ import pg from 'pg';
 import {GoogleAuth} from 'google-auth-library';
 import {readFileSync,existsSync} from 'node:fs';
 import {createVerify,createPublicKey} from 'node:crypto';
-import {hash,deviceHash,nonce,referralCode,milestone,verdictFailure} from './policy.mjs';
+import {hash,deviceHash,nonce,referralCode,milestone,verdictFailure,sameNonce} from './policy.mjs';
 const env=process.env;
 for(const k of ['DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','DEVICE_HASH_SECRET','ANDROID_PACKAGE']) if(!env[k]) throw Error('Missing '+k);
 if(env.DEVICE_HASH_SECRET.length<32) throw Error('DEVICE_HASH_SECRET must be >=32 chars');
@@ -124,7 +124,9 @@ function proofHandler(action,fn){
    console.warn('integrity rejected',reason,JSON.stringify({
     packageMatches:details?.requestPackageName===env.ANDROID_PACKAGE,
     noncePresent:typeof details?.nonce==='string',
-    nonceMatches:details?.nonce===r.body.nonce,
+    nonceMatches:sameNonce(details?.nonce,r.body.nonce),
+    returnedNonceLength:typeof details?.nonce==='string'?details.nonce.length:null,
+    expectedNonceLength:typeof r.body.nonce==='string'?r.body.nonce.length:null,
     requestHashPresent:typeof details?.requestHash==='string'
    }));
    fail('INTEGRITY_'+reason,403);

@@ -5,11 +5,20 @@ export const nonce = () => randomBytes(32).toString('base64url');
 export const referralCode = () => randomBytes(9).toString('base64url').toUpperCase();
 export const DAY = 86400000;
 export function milestone(count) { return Math.floor(count/3); }
+// Google may return URL-safe base64 with padding. Accept only canonical encodings
+// of the same 32-byte server-issued challenge.
+export function sameNonce(actual, expected) {
+ if(typeof actual!=='string' || typeof expected!=='string' ||
+    !/^[A-Za-z0-9_-]{43}=?$/.test(actual) || !/^[A-Za-z0-9_-]{43}$/.test(expected)) return false;
+ const bytes=Buffer.from(actual,'base64url');
+ return bytes.length===32 && bytes.toString('base64url')===actual.replace(/=$/,'') &&
+  bytes.toString('base64url')===expected;
+}
 export function verdictFailure(v, expected, packageName, now=Date.now()) {
  const d=v?.tokenPayloadExternal;
  if(!d?.requestDetails) return 'REQUEST_DETAILS_MISSING';
  if(d.requestDetails.requestPackageName!==packageName) return 'PACKAGE_MISMATCH';
- if(d.requestDetails.nonce!==expected) return 'NONCE_MISMATCH';
+ if(!sameNonce(d.requestDetails.nonce,expected)) return 'NONCE_MISMATCH';
  const time=Number(d.requestDetails?.timestampMillis);
  if(!Number.isFinite(time) || Math.abs(now-time)>300000) return 'REQUEST_EXPIRED';
  if(d.appIntegrity?.appRecognitionVerdict!=='PLAY_RECOGNIZED') return 'APP_NOT_RECOGNIZED';
