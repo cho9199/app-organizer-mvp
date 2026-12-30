@@ -3,7 +3,7 @@ import pg from 'pg';
 import {GoogleAuth} from 'google-auth-library';
 import {readFileSync,existsSync} from 'node:fs';
 import {createVerify,createPublicKey} from 'node:crypto';
-import {hash,deviceHash,nonce,referralCode,milestone,validateVerdict} from './policy.mjs';
+import {hash,deviceHash,nonce,referralCode,milestone,verdictFailure} from './policy.mjs';
 const env=process.env;
 for(const k of ['DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','DEVICE_HASH_SECRET','ANDROID_PACKAGE']) if(!env[k]) throw Error('Missing '+k);
 if(env.DEVICE_HASH_SECRET.length<32) throw Error('DEVICE_HASH_SECRET must be >=32 chars');
@@ -117,7 +117,12 @@ function proofHandler(action,fn){
   if(!r.body.integrityToken) fail('INTEGRITY_REQUIRED');
   const client=await google.getClient();
   const response=await client.request({url:'https://playintegrity.googleapis.com/v1/'+env.ANDROID_PACKAGE+':decodeIntegrityToken',method:'POST',data:{integrity_token:r.body.integrityToken},timeout:10000});
-  if(!validateVerdict(response.data,r.body.nonce,env.ANDROID_PACKAGE)) fail('INTEGRITY_REJECTED',403);
+  const reason=verdictFailure(response.data,r.body.nonce,env.ANDROID_PACKAGE);
+  if(reason){
+   // Never log the token, nonce, account or raw Google response.
+   console.warn('integrity rejected',reason);
+   fail('INTEGRITY_'+reason,403);
+  }
  };
  post('/v1/referrals/'+action,asyncWrap(action,fn));
 }
