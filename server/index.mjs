@@ -1,6 +1,7 @@
 import express from 'express';
 import pg from 'pg';
 import {GoogleAuth} from 'google-auth-library';
+import {readFileSync,existsSync} from 'node:fs';
 import {createVerify,createPublicKey} from 'node:crypto';
 import {hash,deviceHash,nonce,referralCode,milestone,validateVerdict} from './policy.mjs';
 const env=process.env;
@@ -30,7 +31,9 @@ const pool={
   try{return await client.query(sql,params);} finally{client.release();}
  }
 };
-const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/androidpublisher','https://www.googleapis.com/auth/playintegrity']});
+const googleKeyFile='/etc/secrets/google-service-account.json';
+const googleCredentials=env.GOOGLE_SERVICE_ACCOUNT_JSON ? JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) : existsSync(googleKeyFile) ? JSON.parse(readFileSync(googleKeyFile,'utf8')) : undefined;
+const google=new GoogleAuth({credentials:googleCredentials,scopes:['https://www.googleapis.com/auth/androidpublisher','https://www.googleapis.com/auth/playintegrity']});
 const app=express();
 app.disable('x-powered-by');
 // Capacitor Android runs the web UI in a WebView origin. Allow the app to
