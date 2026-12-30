@@ -6,7 +6,19 @@ import {hash,deviceHash,nonce,referralCode,milestone,validateVerdict} from './po
 const env=process.env;
 for(const k of ['DATABASE_URL','SUPABASE_URL','SUPABASE_ANON_KEY','DEVICE_HASH_SECRET','ANDROID_PACKAGE']) if(!env[k]) throw Error('Missing '+k);
 if(env.DEVICE_HASH_SECRET.length<32) throw Error('DEVICE_HASH_SECRET must be >=32 chars');
-const pool=new pg.Pool({connectionString:env.DATABASE_URL,max:5,connectionTimeoutMillis:5000});
+function databaseConfig(rawUrl){
+ const url=new URL(rawUrl);
+ const isSupabasePooler=url.hostname.endsWith('.pooler.supabase.com');
+ const requestedMode=url.searchParams.get('sslmode');
+ // pg-connection-string 2.x treats sslmode=require as verify-full on newer
+ // Node runtimes. Remove URL SSL flags so the explicit TLS policy below wins.
+ url.searchParams.delete('sslmode');
+ url.searchParams.delete('uselibpqcompat');
+ const config={connectionString:url.toString(),max:5,connectionTimeoutMillis:5000};
+ if(isSupabasePooler || requestedMode==='no-verify') config.ssl={rejectUnauthorized:false};
+ return config;
+}
+const pool=new pg.Pool(databaseConfig(env.DATABASE_URL));
 pool.on('connect', client => client.query('SET search_path TO app_organizer, public'));
 const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/androidpublisher','https://www.googleapis.com/auth/playintegrity']});
 const app=express();
