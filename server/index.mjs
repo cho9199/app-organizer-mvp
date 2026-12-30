@@ -120,7 +120,13 @@ function proofHandler(action,fn){
   const reason=verdictFailure(response.data,r.body.nonce,env.ANDROID_PACKAGE);
   if(reason){
    // Never log the token, nonce, account or raw Google response.
-   console.warn('integrity rejected',reason);
+   const details=response.data?.tokenPayloadExternal?.requestDetails;
+   console.warn('integrity rejected',reason,JSON.stringify({
+    packageMatches:details?.requestPackageName===env.ANDROID_PACKAGE,
+    noncePresent:typeof details?.nonce==='string',
+    nonceMatches:details?.nonce===r.body.nonce,
+    requestHashPresent:typeof details?.requestHash==='string'
+   }));
    fail('INTEGRITY_'+reason,403);
   }
  };

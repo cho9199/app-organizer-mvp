@@ -7,7 +7,9 @@ export const DAY = 86400000;
 export function milestone(count) { return Math.floor(count/3); }
 export function verdictFailure(v, expected, packageName, now=Date.now()) {
  const d=v?.tokenPayloadExternal;
- if(!d || d.requestDetails?.requestPackageName!==packageName || d.requestDetails?.nonce!==expected) return 'REQUEST_MISMATCH';
+ if(!d?.requestDetails) return 'REQUEST_DETAILS_MISSING';
+ if(d.requestDetails.requestPackageName!==packageName) return 'PACKAGE_MISMATCH';
+ if(d.requestDetails.nonce!==expected) return 'NONCE_MISMATCH';
  const time=Number(d.requestDetails?.timestampMillis);
  if(!Number.isFinite(time) || Math.abs(now-time)>300000) return 'REQUEST_EXPIRED';
  if(d.appIntegrity?.appRecognitionVerdict!=='PLAY_RECOGNIZED') return 'APP_NOT_RECOGNIZED';

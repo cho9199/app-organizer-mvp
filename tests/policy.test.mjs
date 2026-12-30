@@ -9,7 +9,11 @@ test('integrity failures identify the rejected condition without accepting it',(
  assert.equal(check(v),'DEVICE_NOT_RECOGNIZED');
  const a=valid();a.tokenPayloadExternal.appIntegrity={};assert.equal(check(a),'APP_NOT_RECOGNIZED');
  const l=valid();l.tokenPayloadExternal.accountDetails={};assert.equal(check(l),'APP_NOT_LICENSED');
- assert.equal(check({}),'REQUEST_MISMATCH');assert.equal(check(valid()),null);
+ assert.equal(check({}),'REQUEST_DETAILS_MISSING');
+ const p=valid();p.tokenPayloadExternal.requestDetails.requestPackageName='other';
+ assert.equal(check(p),'PACKAGE_MISMATCH');
+ const n=valid();n.tokenPayloadExternal.requestDetails.nonce='other';
+ assert.equal(check(n),'NONCE_MISMATCH');assert.equal(check(valid()),null);
 });
 test('integrity binds package, nonce, time and licensing',()=>{
  assert.equal(validateVerdict(valid(),'abc','com.cho.apporganizer',now),true);
