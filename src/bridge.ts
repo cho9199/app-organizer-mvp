@@ -10,6 +10,7 @@ interface AppManager {
  addListener(event:'queueChanged',cb:(q:Queue)=>void):Promise<PluginListenerHandle>;
 }
 interface Monetization {
+ installReferrer():Promise<{available?:boolean;code?:string}>;
  consent():Promise<{canRequestAds:boolean}>;
  identity():Promise<{appSetId:string;scope:number}>;
  integrity(v:{nonce:string}):Promise<{token:string}>;

@@ -5,6 +5,29 @@ const root=document.querySelector<HTMLElement>('#app')!;
 let apps:AppRow[]=[], usage=false, queue:Queue={state:'idle'}, status:Status|undefined, loading=true;
 let statusAt=0, busy=false, sort='size', category='전체', filter='all', search='', selected=new Set<string>(), message='';
 let lastDone='';
+let progressText='', toastTimer:ReturnType<typeof setTimeout>|undefined, lastToast='';
+const playUrl='https://play.google.com/store/apps/details?id=com.cho.apporganizer';
+const testUnit='ca-app-pub-3940256099942544/5224354917';
+const testAds=import.meta.env.MODE==='internal';
+const errorText:Record<string,string>={
+ SELF_REFERRAL:'내가 만든 초대 코드는 내 기기에서 사용할 수 없습니다. 친구의 기기에서 입력해 주세요.',
+ CODE_NOT_FOUND:'초대 코드를 찾을 수 없습니다. 코드를 다시 확인해 주세요.',
+ ALREADY_ATTRIBUTED:'이미 다른 초대 코드가 등록되어 있습니다.',
+ WAIT_24H:'초대 등록 후 24시간이 지나면 인정 여부를 확인할 수 있습니다.',
+ DEVICE_REQUIRED:'기기 등록을 완료하지 못했습니다. 다시 시도해 주세요.',
+ PRODUCT_UNAVAILABLE:'광고 제거 상품을 찾을 수 없습니다. Google Play 상품 설정을 확인해야 합니다.',
+ BILLING_UNAVAILABLE:'Google Play 결제에 연결할 수 없습니다. Play 스토어 로그인과 연결을 확인해 주세요.',
+ BILLING_FAILED:'Google Play 결제를 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+ PURCHASE_CANCELLED_OR_PENDING:'구매가 취소되었거나 결제 승인을 기다리고 있습니다.',
+ AD_LOAD_FAILED:'광고를 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.',
+ AD_SHOW_FAILED:'광고를 표시하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+ CONSENT_REQUIRED:'광고 동의 상태를 확인해야 합니다. 앱을 다시 열어 주세요.',
+ INTEGRITY_UNAVAILABLE:'Google Play 기기 확인에 실패했습니다. Play 스토어에서 설치한 앱인지 확인해 주세요.',
+ INTEGRITY_REJECTED:'Google Play 기기 확인이 거절되었습니다. Play 스토어에서 앱을 업데이트해 주세요.',
+ INTEGRITY_REQUEST_MISMATCH:'기기 확인 요청이 만료되었거나 일치하지 않습니다. 다시 시도해 주세요.'
+};
+function friendly(e:unknown){const raw=e instanceof Error?e.message:String(e);return Object.entries(errorText).find(([key])=>raw.toUpperCase().includes(key))?.[1]||(/^[A-Z][A-Z_ -]+$/.test(raw)?'요청을 완료하지 못했습니다. 잠시 후 다시 시도해 주세요.':raw);}
+function progress(text:string){progressText=text;render();}
 type History={count:number;categories:string[];bytes:number;date:string};
 let history:History[]=JSON.parse(localStorage.getItem('history')||'[]');
 let pendingRows:AppRow[]=JSON.parse(localStorage.getItem('pendingRows')||'[]');
@@ -17,13 +40,19 @@ function rows(){
  .sort((a,b)=>sort==='size'?b.bytes-a.bytes:sort==='used'?(a.lastUsedAt??0)-(b.lastUsedAt??0):sort==='installed'?b.installedAt-a.installedAt:a.label.localeCompare(b.label,'ko'));
 }
 function render(){
+ if(message!==lastToast){
+  if(toastTimer)clearTimeout(toastTimer);
+  lastToast=message;
+  if(message)toastTimer=setTimeout(()=>{message='';lastToast='';render();},4500);
+ }
  const valid=status && Date.now()-statusAt<300000;
  const pass=valid&&status!.passExpiresAt?Math.max(0,Math.ceil((Date.parse(status!.passExpiresAt)-(Date.parse(status!.serverTime)+Date.now()-statusAt))/86400000)):0;
  const cats=['전체',...new Set(apps.map(a=>a.category))];
- root.innerHTML=`<header><small>ANDROID · 앱 관리</small><h1>앱 정리 도우미</h1><p>앱 용량과 사용 기록을 확인하고 직접 정리하세요.</p></header>
+ root.innerHTML=`<header><small>ANDROID · 앱 관리</small><h1>앱 정리 도우미</h1><p>앱 용량과 사용 기록을 확인하고 직접 정리하세요.</p>${testAds?'<small>내부 테스트 · 테스트 광고 사용 중</small>':''}</header>
  ${loading?'<section class="panel loading-panel"><b>앱 목록을 불러오는 중입니다</b><div class="progress"><span></span></div><p>설치된 앱을 확인하고 있습니다. 잠시만 기다려 주세요.</p></section>':''}
  <section class="panel invite-panel"><strong>${valid&&status!.lifetime?'광고 제거 평생권':pass?'초대 패스 D-'+pass:'친구 초대 혜택'}</strong>
  <p>${valid?'초대 인정 '+status!.qualified+'명 · 코드 '+esc(status!.code):'친구를 초대하면 일정 기간 여러 앱을 한 번에 정리할 수 있어요.'}</p>
+ ${localStorage.getItem('pendingInviteCode')?'<p class="invite-notice">초대 코드가 도착했습니다. ‘받은 코드 입력’을 눌러 등록해 주세요.</p>':''}
  <div class="guide"><b>이용 방법</b><span>① 초대 코드 만들기</span><span>② 카톡·문자로 보내기</span><span>③ 친구가 설치 후 코드 입력</span><span>④ 초대 인정 배지와 혜택 확인</span></div>
  <div class="actions"><button class="primary" data-act="invite">초대 코드 만들고 공유</button><button data-act="claim">받은 코드 입력</button><button data-act="qualify">초대 인정 확인</button></div></section>
  <section class="panel"><strong>광고 제거</strong><p>한 번 구매하면 광고 없이 사용할 수 있습니다. 새 휴대폰에서는 구매 복원으로 다시 적용합니다.</p><div class="actions"><button data-act="buy">광고 제거 구매</button><button data-act="restore">구매 복원</button></div></section>
@@ -40,7 +69,9 @@ function render(){
  <div class="cleanup-action"><button class="primary" data-act="batch" aria-label="선택 앱 정리">정리<br><small>${selected.size}개 선택</small></button></div></section>
  ${queue.state!=='idle'&&queue.state!=='done'?`<section class="panel"><b>삭제 진행 ${queue.index??0}/${queue.items?.length??0} · ${esc(queue.state)}</b><p>연속 취소 3회 또는 중단 시 재개할 수 있습니다.</p><button data-act="resume">재개</button><button data-act="stop">중단</button></section>`:''}
  <section class="panel"><h2>정리 기록</h2>${history.slice(0,10).map(h=>`<p>${esc(h.date)} · ${h.count}개 · ${mb(h.bytes)}</p>`).join('')||'<p>아직 기록이 없습니다.</p>'}${history.length?'<button data-act="share">최근 결과 공유</button>':''}</section>
- <aside role="status">${esc(message)}</aside>`;
+ ${busy?`<div class="operation-status" role="status" aria-live="polite"><span class="spinner"></span>${esc(progressText||'처리 중입니다…')}</div>`:''}
+ <aside role="status" aria-live="polite">${esc(message)}</aside>`;
+ if(busy)root.querySelectorAll('button').forEach(b=>{b.disabled=true;});
 }
 async function refresh(){loading=true;render();try{const r=await manager.list();apps=r.apps;usage=r.usageAllowed;selected=new Set([...selected].filter(p=>apps.some(a=>a.packageName===p&&!a.protected)));}finally{loading=false;render();}}
 async function syncStatus(){if(!configured)return;try{status=await api<Status>('/v1/entitlements/status');statusAt=Date.now();}catch{status=undefined;}render();}
@@ -55,8 +86,9 @@ async function register(force=false){
  const r=await api<{code:string}>('/v1/referrals/register',p);
  await syncStatus();return r;
 }
-function showError(e:unknown){message=e instanceof Error?e.message:String(e);render();}
+function showError(e:unknown){console.warn('Operation failed',e);message=friendly(e);render();}
 async function authorize(){
+ progress('정리 권한을 확인하고 있습니다…');
  if(!configured) throw Error('일괄 정리에 서버 설정이 필요합니다');
  // The batch endpoint needs the same device registration as referrals and purchases.
  try { await api('/v1/batch/authorize',{}); return; }
@@ -67,6 +99,14 @@ async function authorize(){
   else throw e;
  }
  try{await api('/v1/batch/authorize',{});return;}catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
+ // Only the explicitly built internal test package uses Google's test ad.
+ // Production builds always require the server's signed reward verification.
+ if(testAds){
+  progress('테스트 광고를 불러오고 있습니다…');
+  const result=await money.reward({unitId:testUnit,customData:'internal-test'});
+  if(!result.earned)throw Error('광고를 끝까지 시청해야 여러 앱을 정리할 수 있습니다.');
+  progress('앱 삭제를 준비하고 있습니다…');return;
+ }
  const saved=JSON.parse(localStorage.getItem('pendingReward')||'null') as {nonce:string;at:number}|null;
  let customData=saved && Date.now()-saved.at<1200000?saved.nonce:'';
  if(customData){
@@ -76,9 +116,11 @@ async function authorize(){
  }
  customData=(await api<{customData:string}>('/v1/ads/challenge',{})).customData;
  const unit=import.meta.env.VITE_ADMOB_REWARDED_UNIT as string|undefined;
- if(!unit) throw Error('보상형 광고 ID가 설정되지 않았습니다');
+ if(!unit||unit===testUnit) throw Error('운영 보상형 광고 ID가 설정되지 않았습니다.');
+ progress('보상 광고를 불러오고 있습니다…');
  const result=await money.reward({unitId:unit,customData});
  if(!result.earned) throw Error('광고 보상이 완료되지 않았습니다');
+ progress('광고 보상을 확인하고 있습니다…');
  localStorage.setItem('pendingReward',JSON.stringify({nonce:customData,at:Date.now()}));
  for(let i=0;i<15;i++){
   try{await api('/v1/batch/authorize',{nonce:customData});localStorage.removeItem('pendingReward');return;}catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
@@ -126,19 +168,26 @@ async function action(act:string,el:HTMLElement){
  if(act==='resume'){await manager.resumeQueue();return;}
  if(act==='stop'){await manager.stopQueue();return;}
  if(act==='share'){await share();return;}
- if(act==='invite'){const r=await register();await store.shareText({text:`앱 정리 도우미 초대장이에요!\n앱을 설치한 뒤 초대 코드 ${r.code}를 입력해 주세요.\n초대 코드: ${r.code}`});message='초대 코드 공유 화면을 열었습니다';render();return;}
+ if(act==='invite'){
+  const r=await register();
+  const link=playUrl+'&referrer='+encodeURIComponent('code='+r.code);
+  await store.shareText({text:`앱 정리 도우미 초대장이에요!\nGoogle Play에서 설치해 주세요.\n${link}\n초대 코드 ${r.code}\n설치 후 코드가 표시되지 않으면 ‘받은 코드 입력’에서 입력해 주세요.\n내부 테스트 참여 링크 https://play.google.com/apps/internaltest/4701470182208014514`});
+  message='초대 링크 공유 화면을 열었습니다';render();return;
+ }
  if(act==='claim'){
   const savedInvite=localStorage.getItem('pendingInviteCode');const code=prompt('친구의 초대 코드',savedInvite||'');if(!code)return;
-  localStorage.removeItem('pendingInviteCode');
-  await register();const p=await proof('claim');
+  const own=await register();
+  if(code.trim().toUpperCase()===own.code.toUpperCase())throw Error('SELF_REFERRAL');
+  const p=await proof('claim');
   const r=await api<{status:string}>('/v1/referrals/claim',{...p,code:code.trim()});
+  localStorage.removeItem('pendingInviteCode');
   if(r.status==='pending')localStorage.setItem('claimPending','1');
-  message='귀속 상태 '+r.status+' · 24시간 후 앱을 열어 인정받으세요';render();return;
+  message=r.status==='pending'?'초대 코드가 등록되었습니다. 24시간 후 인정 여부를 확인해 주세요.':r.status==='qualified'?'이미 초대가 인정되었습니다.':'초대 상태를 확인해 주세요.';render();return;
  }
  if(act==='qualify'){
   await register();const r=await api<{status:string}>('/v1/referrals/qualify',await proof('qualify'));
   if(r.status==='qualified')localStorage.removeItem('claimPending');
-  message='초대 상태 '+r.status;await syncStatus();return;
+  message=r.status==='qualified'?'초대가 인정되었습니다.':r.status==='rejected'?'초대 인정 조건을 충족하지 못했습니다.':'초대 인정 대기 중입니다.';await syncStatus();return;
  }
  if(act==='buy'||act==='restore'){
   await register();
@@ -163,7 +212,9 @@ root.addEventListener('change',e=>{
 root.addEventListener('input',e=>{const t=e.target as HTMLInputElement;if(t.id==='search'){search=t.value;const pos=t.selectionStart;render();const n=document.querySelector<HTMLInputElement>('#search')!;n.focus();n.setSelectionRange(pos,pos);}});
 root.addEventListener('click',async e=>{
  const el=(e.target as HTMLElement).closest<HTMLElement>('button');if(!el||busy)return;
- busy=true;message='';
+ const act=el.dataset.act;
+ const labels:Record<string,string>={invite:'초대 코드를 준비하고 있습니다…',claim:'초대 코드를 확인하고 있습니다…',qualify:'초대 인정 상태를 확인하고 있습니다…',buy:'Google Play 결제를 준비하고 있습니다…',restore:'구매 내역을 확인하고 있습니다…',batch:'선택한 앱을 확인하고 있습니다…',usage:'권한 설정을 여는 중입니다…',refresh:'앱 목록을 불러오고 있습니다…'};
+ busy=true;message='';progressText=labels[act||'']||'처리 중입니다…';render();
  try{
   if(el.dataset.delete){pendingRows=apps.filter(a=>a.packageName===el.dataset.delete);rememberRows();await manager.deleteOne({packageName:el.dataset.delete});}
   else if(el.dataset.lock){
@@ -171,11 +222,20 @@ root.addEventListener('click',async e=>{
    await manager.setLock({packageName:a.packageName,locked:!a.protected});
    await refresh();
    if(a.protected && apps.find(x=>x.packageName===a.packageName)?.protected)message='기본 보호 정책으로 잠금 해제할 수 없습니다';
-  } else if(el.dataset.act)await action(el.dataset.act,el);
- }catch(err){showError(err);}finally{busy=false;render();}
+  } else if(act)await action(act,el);
+ }catch(err){showError(err);}finally{busy=false;progressText='';render();}
 });
 async function init(){
  render();
+ if(!localStorage.getItem('referrerChecked')){
+  try{
+   const ref=await money.installReferrer();
+   if(ref.available){
+    if(ref.code && /^[A-Z0-9-]{4,40}$/i.test(ref.code))localStorage.setItem('pendingInviteCode',ref.code);
+    localStorage.setItem('referrerChecked','1');render();
+   }
+  }catch{}
+ }
  try { await money.consent(); } catch (e) { message='광고 동의 설정을 완료하지 못했습니다. 광고 없이 계속할 수 있습니다.'; render(); }
  await manager.addListener('queueChanged',q=>{void onQueue(q);});
  await refresh();queue=await manager.queueStatus();if(queue.state==='done' && pendingRows.length) await onQueue(queue);render();

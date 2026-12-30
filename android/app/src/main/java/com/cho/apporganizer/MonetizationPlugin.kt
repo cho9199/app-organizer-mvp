@@ -11,6 +11,8 @@ import com.google.android.gms.appset.AppSet
 import com.google.android.play.core.integrity.*
 import com.google.android.play.core.integrity.model.*
 import com.android.billingclient.api.*
+import com.android.installreferrer.api.InstallReferrerClient
+import com.android.installreferrer.api.InstallReferrerStateListener
 
 @CapacitorPlugin(name="Monetization")
 class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
@@ -19,6 +21,24 @@ class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
     private var billing: BillingClient? = null
     private var purchaseCall: PluginCall? = null
     private val sku = "remove_ads_lifetime"
+    @PluginMethod fun installReferrer(call: PluginCall) {
+        val client=InstallReferrerClient.newBuilder(context).build()
+        try {
+            client.startConnection(object: InstallReferrerStateListener {
+                override fun onInstallReferrerSetupFinished(responseCode: Int) {
+                    try {
+                        if(responseCode==InstallReferrerClient.InstallReferrerResponse.OK) {
+                            val ref=client.installReferrer.installReferrer
+                            val code=android.net.Uri.parse("https://localhost/?"+ref).getQueryParameter("code")
+                            call.resolve(JSObject().put("available",true).put("code",code?:""))
+                        } else call.resolve(JSObject())
+                    } catch(e: Exception) { call.resolve(JSObject()) }
+                    finally { client.endConnection() }
+                }
+                override fun onInstallReferrerServiceDisconnected() { call.resolve(JSObject()); client.endConnection() }
+            })
+        } catch(e: Exception) { client.endConnection(); call.resolve(JSObject()) }
+    }
     @PluginMethod fun consent(call: PluginCall) {
         activity.runOnUiThread {
             val info = UserMessagingPlatform.getConsentInformation(context)
@@ -54,11 +74,13 @@ class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
         activity.runOnUiThread {
             val consent = UserMessagingPlatform.getConsentInformation(context)
             if (!consent.canRequestAds()) return@runOnUiThread call.reject("CONSENT_REQUIRED")
-            if (!adsReady) {
-                MobileAds.initialize(context) { adsReady = true }
-            }
+            fun loadAd() {
             RewardedAd.load(context,unit,AdRequest.Builder().build(),object: RewardedAdLoadCallback() {
-                override fun onAdFailedToLoad(error: LoadAdError) { ad=null; call.reject("AD_LOAD_FAILED", error.message) }
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    ad=null
+                    android.util.Log.w("RewardedAds", "Load failed: ${error.domain} ${error.code} ${error.message}")
+                    call.reject("AD_LOAD_FAILED")
+                }
                 override fun onAdLoaded(loaded: RewardedAd) {
                     ad = loaded
                     loaded.setServerSideVerificationOptions(ServerSideVerificationOptions.Builder().setCustomData(data).build())
@@ -69,12 +91,18 @@ class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
                             call.resolve(JSObject().put("earned",earned))
                         }
                         override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                            ad=null; call.reject("AD_SHOW_FAILED", error.message)
+                            ad=null
+                            android.util.Log.w("RewardedAds", "Show failed: ${error.code} ${error.message}")
+                            call.reject("AD_SHOW_FAILED")
                         }
                     }
                     loaded.show(activity) { earned = true }
                 }
             })
+            }
+            if(adsReady) loadAd() else MobileAds.initialize(context) {
+                activity.runOnUiThread { adsReady=true; loadAd() }
+            }
         }
     }
     private fun connect(ok: (BillingClient)->Unit, fail: ()->Unit) {
@@ -94,7 +122,10 @@ class MonetizationPlugin : Plugin(), PurchasesUpdatedListener {
             val p = QueryProductDetailsParams.Product.newBuilder().setProductId(sku).setProductType(BillingClient.ProductType.INAPP).build()
             b.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(listOf(p)).build()) { r, result ->
                 val details=result.productDetailsList
-                if(r.responseCode != BillingClient.BillingResponseCode.OK || details.isEmpty()) call.reject("PRODUCT_UNAVAILABLE")
+                if(r.responseCode != BillingClient.BillingResponseCode.OK || details.isEmpty()) {
+                    android.util.Log.w("PlayBilling", "Product $sku unavailable: ${r.responseCode} ${r.debugMessage}")
+                    call.reject("PRODUCT_UNAVAILABLE")
+                }
                 else {
                     val params = BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(details[0]).build()
                     purchaseCall=call
