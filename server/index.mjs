@@ -18,8 +18,18 @@ function databaseConfig(rawUrl){
  if(isSupabasePooler || requestedMode==='no-verify') config.ssl={rejectUnauthorized:false};
  return config;
 }
-const pool=new pg.Pool(databaseConfig(env.DATABASE_URL));
-pool.on('connect', client => client.query('SET search_path TO app_organizer, public'));
+const rawPool=new pg.Pool(databaseConfig(env.DATABASE_URL));
+const pool={
+ async connect(){
+  const client=await rawPool.connect();
+  try { await client.query('SET search_path TO app_organizer, public'); return client; }
+  catch(e){client.release(true);throw e;}
+ },
+ async query(sql,params){
+  const client=await this.connect();
+  try{return await client.query(sql,params);} finally{client.release();}
+ }
+};
 const google=new GoogleAuth({scopes:['https://www.googleapis.com/auth/androidpublisher','https://www.googleapis.com/auth/playintegrity']});
 const app=express();
 app.disable('x-powered-by');
@@ -54,7 +64,7 @@ const auth=async(req,res,next)=>{
   const u=await r.json(); if(!/^[0-9a-f-]{36}$/i.test(u.id)) fail('UNAUTHENTICATED',401);
   req.uid=u.id;
   const bucket=Math.floor(Date.now()/60000);
-  const rate=await one(pool,'INSERT INTO rate_limits(key,bucket,count) VALUES($1,$2,1) ON CONFLICT(key,bucket) DO UPDATE SET count=rate_limits.count+1 RETURNING count',[u.id,bucket]);
+  const rate=await one(pool,'INSERT INTO api_rate_limits(key,bucket,count) VALUES($1,$2,1) ON CONFLICT(key,bucket) DO UPDATE SET count=api_rate_limits.count+1 RETURNING count',[u.id,bucket]);
   if(rate.count>60) fail('RATE_LIMIT',429);
   next();
  } catch(e){next(e)}
@@ -67,15 +77,15 @@ function post(path,fn){
    if(!key || !/^[a-zA-Z0-9_-]{16,100}$/.test(key)) fail('IDEMPOTENCY_KEY_REQUIRED');
    const bodyHash=hash(JSON.stringify(req.body ?? {}));
    // Google requests must finish before opening the database transaction.
-   const cached=await one(pool,'SELECT * FROM idempotency WHERE user_id=$1 AND route=$2 AND key=$3',[req.uid,path,key]);
+   const cached=await one(pool,'SELECT * FROM api_idempotency WHERE user_id=$1 AND route=$2 AND key=$3',[req.uid,path,key]);
    if(cached){if(cached.body_hash!==bodyHash) fail('IDEMPOTENCY_CONFLICT',409);return res.json(cached.response);}
    const prepared=await fn.prepare?.(req);
    const result=await tx(async c=>{
     await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[req.uid+':'+path+':'+key]);
-    const old=await one(c,'SELECT * FROM idempotency WHERE user_id=$1 AND route=$2 AND key=$3',[req.uid,path,key]);
+    const old=await one(c,'SELECT * FROM api_idempotency WHERE user_id=$1 AND route=$2 AND key=$3',[req.uid,path,key]);
     if(old){if(old.body_hash!==bodyHash) fail('IDEMPOTENCY_CONFLICT',409);return old.response;}
     const value=await fn(c,req,prepared);
-    await c.query('INSERT INTO idempotency(user_id,route,key,body_hash,response) VALUES($1,$2,$3,$4,$5)',[req.uid,path,key,bodyHash,value]);
+    await c.query('INSERT INTO api_idempotency(user_id,route,key,body_hash,response) VALUES($1,$2,$3,$4,$5)',[req.uid,path,key,bodyHash,value]);
     return value;
    });
    res.json(result);
@@ -88,15 +98,15 @@ post('/v1/challenges',async(c,r)=>{
  if(!['register','claim','qualify','ad'].includes(action)) fail('INVALID_ACTION');
  if(typeof appSetId!=='string'||appSetId.length<8||appSetId.length>128) fail('INVALID_APPSET');
  const n=nonce();
- await c.query("INSERT INTO challenges(nonce,user_id,action,appset_hash,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[n,r.uid,action,deviceHash(appSetId,env.DEVICE_HASH_SECRET)]);
+ await c.query("INSERT INTO api_challenges(nonce,user_id,action,appset_hash,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[n,r.uid,action,deviceHash(appSetId,env.DEVICE_HASH_SECRET)]);
  return {nonce:n,expiresIn:600};
 });
 async function consume(c,r,action){
  const {nonce:n,appSetId}=r.body;
  if(typeof n!=='string'||typeof appSetId!=='string') fail('INVALID_PROOF');
- const row=await one(c,'SELECT * FROM challenges WHERE nonce=$1 AND user_id=$2 AND action=$3 AND appset_hash=$4 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',[n,r.uid,action,deviceHash(appSetId,env.DEVICE_HASH_SECRET)]);
+ const row=await one(c,'SELECT * FROM api_challenges WHERE nonce=$1 AND user_id=$2 AND action=$3 AND appset_hash=$4 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE',[n,r.uid,action,deviceHash(appSetId,env.DEVICE_HASH_SECRET)]);
  if(!row) fail('CHALLENGE_INVALID',409);
- await c.query('UPDATE challenges SET consumed_at=now() WHERE nonce=$1',[n]);
+ await c.query('UPDATE api_challenges SET consumed_at=now() WHERE nonce=$1',[n]);
  return row;
 }
 function proofHandler(action,fn){
@@ -167,12 +177,12 @@ app.get('/v1/entitlements/status',auth,async(r,res,next)=>{
 });
 post('/v1/ads/challenge',async(c,r)=>{
  const d=await device(c,r.uid),n=nonce();
- await c.query("INSERT INTO challenges(nonce,user_id,action,expires_at) VALUES($1,$2,'ad',now()+interval '20 minutes')",[n,r.uid]);
+ await c.query("INSERT INTO api_challenges(nonce,user_id,action,expires_at) VALUES($1,$2,'ad',now()+interval '20 minutes')",[n,r.uid]);
  return {customData:n};
 });
 app.get('/v1/ads/status',auth,async(r,res,next)=>{
  try{
- const row=await one(pool,'SELECT a.nonce FROM ad_rewards a JOIN challenges c USING(nonce) WHERE a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL',[String(r.query.nonce??''),r.uid]);
+ const row=await one(pool,'SELECT a.nonce FROM api_ad_rewards a JOIN api_challenges c USING(nonce) WHERE a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL',[String(r.query.nonce??''),r.uid]);
  res.json({verified:!!row});
  }catch(e){next(e)}
 });
@@ -199,9 +209,9 @@ app.get('/v1/ads/ssv',async(r,res,next)=>{
  const n=params.get('custom_data'), tid=params.get('transaction_id');
  if(!n||!tid) fail('INVALID_REWARD');
  await tx(async c=>{
-  const ch=await one(c,"SELECT nonce FROM challenges WHERE nonce=$1 AND action='ad' AND expires_at>now() FOR UPDATE",[n]);
+  const ch=await one(c,"SELECT nonce FROM api_challenges WHERE nonce=$1 AND action='ad' AND expires_at>now() FOR UPDATE",[n]);
   if(!ch) fail('CHALLENGE_EXPIRED',409);
-  await c.query('INSERT INTO ad_rewards(nonce,transaction_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[n,tid]);
+  await c.query('INSERT INTO api_ad_rewards(nonce,transaction_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[n,tid]);
  });
  res.sendStatus(200);
  }catch(e){next(e)}
@@ -210,16 +220,16 @@ post('/v1/batch/authorize',async(c,r)=>{
  const d=await device(c,r.uid);
  const pass=await one(c,"SELECT 1 FROM entitlement_passes WHERE device_id=$1 AND (source='iap' OR expires_at>now()) LIMIT 1",[d.id]);
  if(pass) return {authorized:true,source:'pass'};
- const reward=await one(c,'UPDATE ad_rewards a SET used_at=now() FROM challenges c WHERE a.nonce=c.nonce AND a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL AND a.verified_at>now()-interval \'20 minutes\' RETURNING a.nonce',[r.body.nonce??'',r.uid]);
+ const reward=await one(c,'UPDATE api_ad_rewards a SET used_at=now() FROM api_challenges c WHERE a.nonce=c.nonce AND a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL AND a.verified_at>now()-interval \'20 minutes\' RETURNING a.nonce',[r.body.nonce??'',r.uid]);
  if(!reward) fail('REWARD_REQUIRED',403);
  return {authorized:true,source:'ad'};
 });
 const verifyPurchase=async(c,r,p)=>{
  const d=await device(c,r.uid);
  const th=hash(r.body.purchaseToken);
- const old=await one(c,'SELECT device_id FROM purchases WHERE token_hash=$1',[th]);
+ const old=await one(c,'SELECT device_id FROM api_purchases WHERE token_hash=$1',[th]);
  if(old && old.device_id!==d.id) fail('PURCHASE_BOUND',409);
- await c.query('INSERT INTO purchases(token_hash,device_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[th,d.id]);
+ await c.query('INSERT INTO api_purchases(token_hash,device_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[th,d.id]);
  await c.query("INSERT INTO entitlement_passes(device_id,source,milestone) VALUES($1,'iap',0) ON CONFLICT DO NOTHING",[d.id]);
  return {lifetime:true};
 };
