@@ -79,6 +79,12 @@ Set-Location android
 
 초대 공유는 Google Play 상세 페이지에 설치 경로 코드를 포함한다. 앱은 첫 실행에서 Play Install Referrer를 읽고 코드 입력 화면에 제안한다. 내부 테스트 참여 자격이 없는 계정은 설치할 수 없으며, 코드가 전달되지 않으면 공유된 코드를 직접 입력한다. 자기 기기의 코드는 등록할 수 없다.
 
-광고 제거 구매는 Play Console 판매자 계정 설정과 활성화된 `remove_ads_lifetime` 일회성 상품이 필요하다. 판매자 계정의 결제 프로필과 약관은 계정 소유자가 설정해야 한다. 테스트 계정을 라이선스 테스터에 추가하고 Play에서 설치한 버전으로 구매·복원을 확인한다.
+광고 제거 구매는 Play Console 판매자 계정 설정과 활성화된 `remove_ads_lifetime` 일회성 상품이 필요하다. 한국 판매 가격은 1,900원으로 설정한다. 앱은 Google Play가 반환한 가격만 표시한다. 판매자 계정의 결제 프로필과 약관은 계정 소유자가 설정해야 한다. 테스트 계정을 라이선스 테스터에 추가하고 Play에서 설치한 버전으로 구매·복원을 확인한다.
+
+상품 조회 시 `UnfetchedProduct.StatusCode` 3은 상품을 찾을 수 없다는 뜻이다. 상품 ID, 유형(INAPP), 등록 상태와 반영 시간을 확인한다. 4는 계정에 제공할 수 있는 구매 옵션이 없는 경우다. [Google Play 상태 코드](https://developer.android.com/reference/com/android/billingclient/api/UnfetchedProduct.StatusCode)
+
+테스트 광고가 오류 0으로 실패하면 VPN 또는 DNS 필터의 광고 차단 여부도 확인한다. 오류 번호만으로 차단 여부를 단정할 수 없다. 정리할 앱을 선택하지 않고 ‘테스트 광고 보기’로 재확인할 수 있다.
+
+[개인정보처리방침](https://cho9199.github.io/privacy-app-organizer.html)은 공개 사이트의 `privacy-app-organizer.html`에 게시한다. 변경 시 `docs/privacy-policy.html`과 같은 내용으로 유지한다.
 
 `npm test`는 정책 단위 테스트와 모의 Android 브리지에서 실행하는 광고·구매 UI 테스트를 포함한다. npm run build는 TypeScript와 웹 번들을 검증한다. 실제 삭제 인텐트, 광고 SSV, Play 결제, 기기 무결성 및 Android 릴리스 빌드는 SDK와 Play 내부 테스트 환경에서 검증해야 한다. 익명 계정이 유실된 재설치에서는 동일 기기를 새 계정에 자동 연결하지 않는다. 계정 복구 기능과 환불 알림 연동은 출시 전 추가해야 한다.

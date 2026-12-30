@@ -49,6 +49,7 @@ async function updateConsent(settings=false){
  return consentTask;
 }
 async function watchReward(customData?:string){
+ adNote='';
  try{
   progress('광고 개인정보 설정을 확인하고 있습니다…');
   if(!consentReady||consentTask)await updateConsent();
@@ -95,7 +96,8 @@ function render(){
  <button data-act="restore">구매 복원</button>
  ${privacyRequired?'<button data-act="privacy">광고 개인정보 설정</button>':''}</div>
  ${testAds?`<div class="demo"><button data-act="demo">테스트 광고 보기</button><p>앱 삭제 없이 광고만 확인합니다.</p></div>`:''}
- ${adNote?`<p class="ad-note" role="status">${esc(adNote)}</p>`:''}</section>
+ ${adNote?`<p class="ad-note" role="status">${esc(adNote)}</p>`:''}
+ <a class="policy-link" href="https://cho9199.github.io/privacy-app-organizer.html" target="_blank" rel="noopener noreferrer">개인정보처리방침</a></section>
  <section class="panel"><strong>사용 기록 권한</strong><p>${usage?'설정 완료 · 30일 이상 사용하지 않은 앱을 미사용 후보로 표시합니다.':'권한을 허용하면 오래 사용하지 않은 앱을 쉽게 찾을 수 있습니다. 허용하지 않아도 앱 정리는 가능합니다.'}</p><div class="actions"><button data-act="usage">${usage?'권한 다시 설정':'사용 기록 권한 설정'}</button><button data-act="refresh">앱 목록 새로고침</button></div></section>
  <section class="panel"><div class="controls">
  <input id="search" placeholder="앱 검색" value="${esc(search)}"/>
@@ -212,6 +214,7 @@ async function action(act:string,el:HTMLElement){
  }
  if(act==='demo'&&testAds){
   const result=await watchReward();
+  adNote='';
   message=result.earned?'테스트 광고 시청 완료 · 삭제한 앱이 없습니다.':'테스트 광고를 닫았습니다.';
   return;
  }
@@ -270,7 +273,10 @@ root.addEventListener('click',async e=>{
    await refresh();
    if(a.protected && apps.find(x=>x.packageName===a.packageName)?.protected)message='기본 보호 정책으로 잠금 해제할 수 없습니다';
   } else if(act)await action(act,el);
- }catch(err){showError(err);}finally{busy=false;progressText='';render();}
+ }catch(err){
+  // Keep the preview failure beside its retry button. Batch failures must be visible from the list.
+  if(act!=='demo'||!adNote)showError(err);
+ }finally{busy=false;progressText='';render();}
 });
 async function readInvite(){
  if(!localStorage.getItem('referrerChecked')){

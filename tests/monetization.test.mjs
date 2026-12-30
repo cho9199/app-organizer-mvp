@@ -87,6 +87,22 @@ test('demo preview never deletes and its toast expires', async () => {
   assert.doesNotMatch(app.html(), /삭제한 앱이 없습니다/);
 });
 
+test('preview failure explains possible VPN filtering once, retry clears the error', async () => {
+  let failed = true;
+  const app = await openApp({ reward: async () => {
+    if (failed) throw Error('AD_LOAD_FAILED_0');
+    return { earned: true };
+  } });
+  await app.click('demo');
+  assert.equal(app.html().match(/VPN/g)?.length, 1);
+  assert.match(app.html(), /광고 차단/);
+  failed = false;
+  await app.click('demo');
+  assert.doesNotMatch(app.html(), /VPN|광고 코드/);
+  assert.match(app.html(), /삭제한 앱이 없습니다/);
+  assert.deepEqual(app.calls, []);
+});
+
 test('a batch cannot start until the reward is earned, repeated clicks are ignored', async () => {
   let finish;
   const app = await openApp({ reward: () => new Promise(resolve => finish = resolve) });
@@ -140,7 +156,8 @@ test('missing product can be rechecked, only Play price unlocks checkout, verify
     return { price: '₩1,900' };
   } });
   assert.match(app.html(), /상품 다시 확인/);
-  assert.doesNotMatch(app.html(), /data-act="buy"|PRODUCT_UNAVAILABLE/);
+  assert.match(app.html(), /Google Play에서 광고 제거 상품을 찾지 못했어요/);
+  assert.doesNotMatch(app.html(), /data-act="buy"|PRODUCT_UNAVAILABLE|상품 코드|현재 계정/);
   await app.click('buy');
   assert.deepEqual(app.calls, []);
   listed = true;
@@ -149,6 +166,13 @@ test('missing product can be rechecked, only Play price unlocks checkout, verify
   await app.click('buy');
   await app.click('restore');
   assert.deepEqual(app.calls, [['buy','₩1,900','account'], ['verify','purchase'], ['verify','restored']]);
+});
+
+test('Play found a product without a matching offer, or the network failed', async () => {
+  const app = await openApp({ product: async () => { throw Error('PRODUCT_UNAVAILABLE_4'); } });
+  assert.match(app.html(), /구매 옵션이 없어요/);
+  assert.doesNotMatch(app.html(), /찾지 못했어요|상품 코드|data-act="buy"/);
+  assert.match(rules.monetizationError('BILLING_NETWORK'), /연결이 끊어졌어요/);
 });
 
 test('registration retries once and unexpected server responses never unlock deletion', async () => {

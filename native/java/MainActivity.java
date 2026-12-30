@@ -2,6 +2,12 @@ package com.cho.apporganizer;
 import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
+import android.view.View;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.android.play.core.appupdate.AppUpdateManager;
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory;
 import com.google.android.play.core.install.model.AppUpdateType;
@@ -14,6 +20,7 @@ public class MainActivity extends BridgeActivity {
   registerPlugin(MonetizationPlugin.class);
   registerPlugin(PrivateStorePlugin.class);
   super.onCreate(savedInstanceState);
+  applySafeArea();
   deliverInvite(getIntent());
   AppUpdateManager manager = AppUpdateManagerFactory.create(this);
   manager.getAppUpdateInfo().addOnSuccessListener(info -> {
@@ -26,6 +33,23 @@ public class MainActivity extends BridgeActivity {
     }
    }
   });
+ }
+ private void applySafeArea() {
+  // Android 15+ draws the WebView under system bars. Pad its host so scrolling
+  // content and fixed controls both stay inside the usable screen.
+  View content = findViewById(android.R.id.content);
+  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+  content.setBackgroundColor(0xff081417);
+  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), content);
+  controller.setAppearanceLightStatusBars(false);
+  controller.setAppearanceLightNavigationBars(false);
+  ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
+   Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+       | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+   view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+   return WindowInsetsCompat.CONSUMED;
+  });
+  ViewCompat.requestApplyInsets(content);
  }
  @Override public void onNewIntent(Intent intent) {
   super.onNewIntent(intent);
