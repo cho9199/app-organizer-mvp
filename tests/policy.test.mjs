@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {hash,deviceHash,nonce,referralCode,milestone,validateVerdict} from '../server/policy.mjs';
+const now=1700000000000;
+const valid=()=>({tokenPayloadExternal:{requestDetails:{requestPackageName:'com.cho.apporganizer',nonce:'abc',timestampMillis:String(now)},appIntegrity:{appRecognitionVerdict:'PLAY_RECOGNIZED'},deviceIntegrity:{deviceRecognitionVerdict:['MEETS_DEVICE_INTEGRITY']},accountDetails:{appLicensingVerdict:'LICENSED'}}});
+test('integrity binds package, nonce, time and licensing',()=>{
+ assert.equal(validateVerdict(valid(),'abc','com.cho.apporganizer',now),true);
+ assert.equal(validateVerdict(valid(),'other','com.cho.apporganizer',now),false);
+ assert.equal(validateVerdict(valid(),'abc','wrong',now),false);
+ assert.equal(validateVerdict(valid(),'abc','com.cho.apporganizer',now+300001),false);
+ const v=valid();v.tokenPayloadExternal.accountDetails.appLicensingVerdict='UNLICENSED';
+ assert.equal(validateVerdict(v,'abc','com.cho.apporganizer',now),false);
+});
+test('missing or invalid timestamp fails closed',()=>{
+ const v=valid();v.tokenPayloadExternal.requestDetails.timestampMillis='NaN';
+ assert.equal(validateVerdict(v,'abc','com.cho.apporganizer',now),false);
+ assert.equal(validateVerdict({},'abc','x',now),false);
+});
+test('device hash is keyed and stable',()=>{
+ assert.equal(deviceHash('id','secret'),deviceHash('id','secret'));
+ assert.notEqual(deviceHash('id','secret'),deviceHash('id','other'));
+ assert.equal(hash('abc').length,64);
+});
+test('milestones every three qualified referrals',()=>{
+ assert.deepEqual([0,1,2,3,4,5,6,30].map(milestone),[0,0,0,1,1,1,2,10]);
+});
+test('tokens have sufficient random length',()=>{
+ assert.match(nonce(),/^[A-Za-z0-9_-]{43}$/);
+ assert.notEqual(nonce(),nonce());
+ assert.match(referralCode(),/^[A-Z0-9_-]{12}$/);
+});

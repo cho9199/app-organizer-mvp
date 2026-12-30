@@ -1,0 +1,187 @@
+import {manager,money,store,type AppRow,type Queue} from './bridge';
+import {api,proof,configured,accountHash,type Status} from './api';
+import './style.css';
+const root=document.querySelector<HTMLElement>('#app')!;
+let apps:AppRow[]=[], usage=false, queue:Queue={state:'idle'}, status:Status|undefined, loading=true;
+let statusAt=0, busy=false, sort='size', category='전체', filter='all', search='', selected=new Set<string>(), message='';
+let lastDone='';
+type History={count:number;categories:string[];bytes:number;date:string};
+let history:History[]=JSON.parse(localStorage.getItem('history')||'[]');
+let pendingRows:AppRow[]=JSON.parse(localStorage.getItem('pendingRows')||'[]');
+const esc=(s:unknown)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const mb=(n:number)=>(n/1048576).toFixed(1)+' MB';
+const date=(n:number|null)=>n?new Date(n).toLocaleDateString('ko-KR'):'확인 불가';
+const unused=(a:AppRow)=>usage && (a.lastUsedAt?Date.now()-a.lastUsedAt>30*86400000:Date.now()-a.installedAt>30*86400000);
+function rows(){
+ return apps.filter(a=>(!a.system || filter==='protected') && (filter==='all' || filter==='unused'&&unused(a) || filter==='protected'&&a.protected) && (category==='전체'||a.category===category) && a.label.toLowerCase().includes(search.toLowerCase()))
+ .sort((a,b)=>sort==='size'?b.bytes-a.bytes:sort==='used'?(a.lastUsedAt??0)-(b.lastUsedAt??0):sort==='installed'?b.installedAt-a.installedAt:a.label.localeCompare(b.label,'ko'));
+}
+function render(){
+ const valid=status && Date.now()-statusAt<300000;
+ const pass=valid&&status!.passExpiresAt?Math.max(0,Math.ceil((Date.parse(status!.passExpiresAt)-(Date.parse(status!.serverTime)+Date.now()-statusAt))/86400000)):0;
+ const cats=['전체',...new Set(apps.map(a=>a.category))];
+ root.innerHTML=`<header><small>ANDROID · 앱 관리</small><h1>앱 정리 도우미</h1><p>앱 용량과 사용 기록을 확인하고 직접 정리하세요.</p></header>
+ ${loading?'<section class="panel loading-panel"><b>앱 목록을 불러오는 중입니다</b><div class="progress"><span></span></div><p>설치된 앱을 확인하고 있습니다. 잠시만 기다려 주세요.</p></section>':''}
+ <section class="panel invite-panel"><strong>${valid&&status!.lifetime?'광고 제거 평생권':pass?'초대 패스 D-'+pass:'친구 초대 혜택'}</strong>
+ <p>${valid?'초대 인정 '+status!.qualified+'명 · 코드 '+esc(status!.code):'친구를 초대하면 일정 기간 여러 앱을 한 번에 정리할 수 있어요.'}</p>
+ <div class="guide"><b>이용 방법</b><span>① 초대 코드 만들기</span><span>② 카톡·문자로 보내기</span><span>③ 친구가 설치 후 코드 입력</span><span>④ 초대 인정 배지와 혜택 확인</span></div>
+ <div class="actions"><button class="primary" data-act="invite">초대 코드 만들고 공유</button><button data-act="claim">받은 코드 입력</button><button data-act="qualify">초대 인정 확인</button></div></section>
+ <section class="panel"><strong>광고 제거</strong><p>한 번 구매하면 광고 없이 사용할 수 있습니다. 새 휴대폰에서는 구매 복원으로 다시 적용합니다.</p><div class="actions"><button data-act="buy">광고 제거 구매</button><button data-act="restore">구매 복원</button></div></section>
+ <section class="panel"><strong>사용 기록 권한</strong><p>${usage?'설정 완료 · 30일 이상 사용하지 않은 앱을 미사용 후보로 표시합니다.':'권한을 허용하면 오래 사용하지 않은 앱을 쉽게 찾을 수 있습니다. 허용하지 않아도 앱 정리는 가능합니다.'}</p><div class="actions"><button data-act="usage">${usage?'권한 다시 설정':'사용 기록 권한 설정'}</button><button data-act="refresh">앱 목록 새로고침</button></div></section>
+ <section class="panel"><div class="controls">
+ <input id="search" placeholder="앱 검색" value="${esc(search)}"/>
+ <select id="sort">${[['size','용량순'],['used','오래된 사용순'],['installed','최근 설치순'],['name','이름순']].map(([v,l])=>`<option value="${v}" ${sort===v?'selected':''}>${l}</option>`).join('')}</select>
+ <select id="filter">${[['all','전체 앱'],['unused','미사용 후보'],['protected','보호 앱']].map(([v,l])=>`<option value="${v}" ${filter===v?'selected':''}>${l}</option>`).join('')}</select>
+ <select id="category">${cats.map(c=>`<option ${category===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+ <div id="list">${loading?'':rows().map(a=>`<article><input type="checkbox" data-select="${esc(a.packageName)}" ${a.protected?'disabled':''} ${selected.has(a.packageName)?'checked':''}/>
+ <div class="appinfo"><b>${esc(a.label)}</b><small>${esc(a.category)} · ${mb(a.bytes)}${a.sizeKind==='apk'?' (APK)':''} · 사용 ${date(a.lastUsedAt)} · 설치 ${date(a.installedAt)}</small></div>
+ <button data-lock="${esc(a.packageName)}" ${a.system?'disabled':''}>${a.protected?'잠금 해제 요청':'보호'}</button>
+ <button data-delete="${esc(a.packageName)}" ${a.protected?'disabled':''}>삭제</button></article>`).join('')||'<p>표시할 앱이 없습니다.</p>'}</div>
+ <div class="cleanup-action"><button class="primary" data-act="batch" aria-label="선택 앱 정리">정리<br><small>${selected.size}개 선택</small></button></div></section>
+ ${queue.state!=='idle'&&queue.state!=='done'?`<section class="panel"><b>삭제 진행 ${queue.index??0}/${queue.items?.length??0} · ${esc(queue.state)}</b><p>연속 취소 3회 또는 중단 시 재개할 수 있습니다.</p><button data-act="resume">재개</button><button data-act="stop">중단</button></section>`:''}
+ <section class="panel"><h2>정리 기록</h2>${history.slice(0,10).map(h=>`<p>${esc(h.date)} · ${h.count}개 · ${mb(h.bytes)}</p>`).join('')||'<p>아직 기록이 없습니다.</p>'}${history.length?'<button data-act="share">최근 결과 공유</button>':''}</section>
+ <aside role="status">${esc(message)}</aside>`;
+}
+async function refresh(){loading=true;render();try{const r=await manager.list();apps=r.apps;usage=r.usageAllowed;selected=new Set([...selected].filter(p=>apps.some(a=>a.packageName===p&&!a.protected)));}finally{loading=false;render();}}
+async function syncStatus(){if(!configured)return;try{status=await api<Status>('/v1/entitlements/status');statusAt=Date.now();}catch{status=undefined;}render();}
+async function register(){
+ if(status && Date.now()-statusAt<300000) return {code:status.code};
+ if(!configured){
+  const saved=localStorage.getItem('localInviteCode');
+  const code=saved||('LOCAL-'+crypto.randomUUID().slice(0,6).toUpperCase());
+  localStorage.setItem('localInviteCode',code);return {code};
+ }
+ const p=await proof('register');
+ const r=await api<{code:string}>('/v1/referrals/register',p);
+ await syncStatus();return r;
+}
+function showError(e:unknown){message=e instanceof Error?e.message:String(e);render();}
+async function authorize(){
+ if(!configured) throw Error('일괄 정리에 서버 설정이 필요합니다');
+ try{await api('/v1/batch/authorize',{});return;}catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
+ const saved=JSON.parse(localStorage.getItem('pendingReward')||'null') as {nonce:string;at:number}|null;
+ let customData=saved && Date.now()-saved.at<1200000?saved.nonce:'';
+ if(customData){
+  try {await api('/v1/batch/authorize',{nonce:customData});localStorage.removeItem('pendingReward');return;}
+  catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
+  throw Error('이전 광고의 서버 검증 대기 중입니다. 잠시 후 재시도하세요. 20분 후 새 광고를 요청할 수 있습니다.');
+ }
+ customData=(await api<{customData:string}>('/v1/ads/challenge',{})).customData;
+ const unit=import.meta.env.VITE_ADMOB_REWARDED_UNIT as string|undefined;
+ if(!unit) throw Error('보상형 광고 ID가 설정되지 않았습니다');
+ const result=await money.reward({unitId:unit,customData});
+ if(!result.earned) throw Error('광고 보상이 완료되지 않았습니다');
+ localStorage.setItem('pendingReward',JSON.stringify({nonce:customData,at:Date.now()}));
+ for(let i=0;i<15;i++){
+  try{await api('/v1/batch/authorize',{nonce:customData});localStorage.removeItem('pendingReward');return;}catch(e){if(!(e instanceof Error)||e.message!=='REWARD_REQUIRED')throw e;}
+  await new Promise(r=>setTimeout(r,2000));
+ }
+ throw Error('서버 광고 검증 대기 중입니다. 잠시 후 다시 시도하세요');
+}
+async function localBatchAd(){
+ const unit=(import.meta.env.VITE_ADMOB_REWARDED_UNIT as string|undefined)||'ca-app-pub-3940256099942544/5224354917';
+ const result=await money.reward({unitId:unit,customData:'local-batch'});
+ if(!result.earned)throw Error('광고를 끝까지 시청해야 여러 앱을 정리할 수 있습니다');
+}
+async function onQueue(q:Queue){
+ queue=q;
+ if(q.state==='done'){
+  const sig=q.id||JSON.stringify(q);
+  if(sig!==lastDone && q.deleted && pendingRows.length){
+   lastDone=sig;
+   // Only packages no longer installed count toward the summary.
+   const deleted=pendingRows.filter(a=>q.deletedPackages?.includes(a.packageName));
+   if(deleted.length){
+    message=deleted.length===1?'삭제되었습니다':`${deleted.length}개 앱이 삭제되었습니다`;
+    history.unshift({count:deleted.length,categories:[...new Set(deleted.map(a=>a.category))],bytes:deleted.reduce((s,a)=>s+a.bytes,0),date:new Date().toLocaleDateString('ko-KR')});
+    history=history.slice(0,50);localStorage.setItem('history',JSON.stringify(history));
+   }
+  }
+  pendingRows=[];localStorage.removeItem('pendingRows');selected.clear();await refresh();
+ }
+ render();
+}
+async function share(){
+ const h=history[0];if(!h)return;
+ const c=document.createElement('canvas');c.width=1080;c.height=760;const ctx=c.getContext('2d')!;
+ ctx.fillStyle='#12243b';ctx.fillRect(0,0,1080,760);ctx.fillStyle='#75dfc1';ctx.font='bold 48px sans-serif';ctx.fillText('앱 정리 완료',70,110);
+ ctx.fillStyle='white';ctx.font='bold 78px sans-serif';ctx.fillText(h.count+'개 앱 정리',70,280);
+ ctx.font='48px sans-serif';ctx.fillText('추정 확보 '+mb(h.bytes),70,390);
+ ctx.font='32px sans-serif';ctx.fillText(h.categories.slice(0,6).join(' · '),70,490,930);
+ ctx.fillText('앱 정리 도우미',70,680);
+ await store.share({png:c.toDataURL('image/png').split(',')[1]});
+}
+function rememberRows(){localStorage.setItem('pendingRows',JSON.stringify(pendingRows));}
+async function action(act:string,el:HTMLElement){
+ if(act==='usage'){await manager.usageSettings();return;}
+ if(act==='refresh'){await refresh();await syncStatus();return;}
+ if(act==='resume'){await manager.resumeQueue();return;}
+ if(act==='stop'){await manager.stopQueue();return;}
+ if(act==='share'){await share();return;}
+ if(act==='invite'){const r=await register();await store.shareText({text:`앱 정리 도우미 초대장이에요!\n앱을 설치한 뒤 초대 코드 ${r.code}를 입력해 주세요.\n초대 코드: ${r.code}`});message='초대 코드 공유 화면을 열었습니다';render();return;}
+ if(act==='claim'){
+  const savedInvite=localStorage.getItem('pendingInviteCode');const code=prompt('친구의 초대 코드',savedInvite||'');if(!code)return;
+  localStorage.removeItem('pendingInviteCode');
+  await register();const p=await proof('claim');
+  const r=await api<{status:string}>('/v1/referrals/claim',{...p,code:code.trim()});
+  if(r.status==='pending')localStorage.setItem('claimPending','1');
+  message='귀속 상태 '+r.status+' · 24시간 후 앱을 열어 인정받으세요';render();return;
+ }
+ if(act==='qualify'){
+  await register();const r=await api<{status:string}>('/v1/referrals/qualify',await proof('qualify'));
+  if(r.status==='qualified')localStorage.removeItem('claimPending');
+  message='초대 상태 '+r.status;await syncStatus();return;
+ }
+ if(act==='buy'||act==='restore'){
+  await register();
+  const tokens=act==='buy'?[(await money.buy({accountHash:await accountHash()})).purchaseToken]:(await money.restore()).tokens;
+  for(const purchaseToken of tokens)await api('/v1/iap/verify',{purchaseToken});
+  message=tokens.length?'구매 검증 완료':'복원할 구매가 없습니다';await syncStatus();return;
+ }
+ if(act==='batch'){
+  if(!selected.size)throw Error('앱을 선택하세요');
+  pendingRows=apps.filter(a=>selected.has(a.packageName));
+  rememberRows();
+  if(pendingRows.length===1){await manager.deleteOne({packageName:pendingRows[0].packageName});return;}
+  if(configured)await authorize();else await localBatchAd();
+  await manager.startBatch({packages:pendingRows.map(a=>a.packageName),authorized:true});return;
+ }
+}
+root.addEventListener('change',e=>{
+ const t=e.target as HTMLInputElement;
+ if(t.dataset.select){if(t.checked)selected.add(t.dataset.select);else selected.delete(t.dataset.select);render();}
+ if(t.id==='sort'||t.id==='filter'||t.id==='category'){if(t.id==='sort')sort=t.value;if(t.id==='filter')filter=t.value;if(t.id==='category')category=t.value;render();}
+});
+root.addEventListener('input',e=>{const t=e.target as HTMLInputElement;if(t.id==='search'){search=t.value;const pos=t.selectionStart;render();const n=document.querySelector<HTMLInputElement>('#search')!;n.focus();n.setSelectionRange(pos,pos);}});
+root.addEventListener('click',async e=>{
+ const el=(e.target as HTMLElement).closest<HTMLElement>('button');if(!el||busy)return;
+ busy=true;message='';
+ try{
+  if(el.dataset.delete){pendingRows=apps.filter(a=>a.packageName===el.dataset.delete);rememberRows();await manager.deleteOne({packageName:el.dataset.delete});}
+  else if(el.dataset.lock){
+   const a=apps.find(x=>x.packageName===el.dataset.lock)!;
+   await manager.setLock({packageName:a.packageName,locked:!a.protected});
+   await refresh();
+   if(a.protected && apps.find(x=>x.packageName===a.packageName)?.protected)message='기본 보호 정책으로 잠금 해제할 수 없습니다';
+  } else if(el.dataset.act)await action(el.dataset.act,el);
+ }catch(err){showError(err);}finally{busy=false;render();}
+});
+async function init(){
+ render();
+ try { await money.consent(); } catch (e) { message='광고 동의 설정을 완료하지 못했습니다. 광고 없이 계속할 수 있습니다.'; render(); }
+ await manager.addListener('queueChanged',q=>{void onQueue(q);});
+ await refresh();queue=await manager.queueStatus();if(queue.state==='done' && pendingRows.length) await onQueue(queue);render();
+ if(configured){
+  await syncStatus();
+  // Attempt qualification only for a previously claimed invite.
+  if(localStorage.getItem('claimPending')==='1'){
+   try{await api('/v1/referrals/qualify',await proof('qualify'));localStorage.removeItem('claimPending');await syncStatus();}catch{}
+  }
+ }
+}
+window.addEventListener('inviteLink',e=>{
+ const raw=(e as CustomEvent<string>).detail||'';const match=raw.match(/[?&]code=([^&]+)/i);
+ if(match){localStorage.setItem('pendingInviteCode',decodeURIComponent(match[1]));message='초대 코드가 도착했습니다. 아래에서 코드 입력을 눌러 주세요.';render();}
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&configured)void syncStatus();});
+void init().catch(showError);
