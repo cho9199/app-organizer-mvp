@@ -72,7 +72,12 @@ const auth=async(req,res,next)=>{
   next();
  } catch(e){next(e)}
 };
-async function device(c,uid){return await one(c,'SELECT * FROM devices WHERE user_id=$1',[uid]) || fail('DEVICE_REQUIRED',409);}
+async function findDevice(c,uid){
+ return await one(c,`SELECT d.*, (d.user_id=$1 OR COALESCE(a.iap_verified,false)) AS iap_allowed
+ FROM devices d LEFT JOIN device_accounts a ON a.device_id=d.id AND a.user_id=$1
+ WHERE d.user_id=$1 OR a.user_id=$1`,[uid]);
+}
+async function device(c,uid){return await findDevice(c,uid) || fail('DEVICE_REQUIRED',409);}
 function post(path,fn){
  app.post(path,auth,async(req,res,next)=>{
   try{
@@ -141,8 +146,21 @@ function asyncWrap(action,fn){
 proofHandler('register',async(c,r)=>{
  const h=deviceHash(r.body.appSetId,env.DEVICE_HASH_SECRET);
  await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[h]);
- let d=await one(c,'SELECT * FROM devices WHERE appset_hash=$1 OR user_id=$2 FOR UPDATE',[h,r.uid]);
- if(d && (d.user_id!==r.uid || d.appset_hash!==h)) fail('DEVICE_ALREADY_BOUND',409);
+ await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['account:'+r.uid]);
+ let d=await findDevice(c,r.uid);
+ const onDevice=await one(c,'SELECT * FROM devices WHERE appset_hash=$1 FOR UPDATE',[h]);
+ if(d && onDevice && d.id!==onDevice.id) fail('DEVICE_ALREADY_BOUND',409);
+ if(d && d.appset_hash!==h){
+  await c.query('UPDATE devices SET appset_hash=$1 WHERE id=$2',[h,d.id]);
+  d={...d,appset_hash:h};
+ }
+ if(!d && onDevice){
+  // Registration has already passed the action-bound Play Integrity check.
+  // Preserve referral history for this installation. Paid access is restored
+  // only after Google verifies a purchase token for this device.
+  d=onDevice;
+  await c.query('INSERT INTO device_accounts(user_id,device_id) VALUES($1,$2)',[r.uid,d.id]);
+ }
  if(!d) d=await one(c,'INSERT INTO devices(user_id,appset_hash) VALUES($1,$2) RETURNING *',[r.uid,h]);
  let code=await one(c,'SELECT code FROM referral_codes WHERE device_id=$1',[d.id]);
  if(!code){code={code:referralCode()};await c.query('INSERT INTO referral_codes(code,device_id) VALUES($1,$2)',[code.code,d.id]);}
@@ -188,7 +206,7 @@ app.get('/v1/entitlements/status',auth,async(r,res,next)=>{
   const p=await one(pool,"SELECT max(expires_at) FILTER (WHERE source='referral') AS expires_at, bool_or(source='iap') AS lifetime FROM entitlement_passes WHERE device_id=$1",[d.id]);
   const c=await one(pool,"SELECT count(*)::int AS qualified FROM referral_events WHERE inviter_id=$1 AND status='qualified'",[d.id]);
   const code=await one(pool,'SELECT code FROM referral_codes WHERE device_id=$1',[d.id]);
-  res.json({serverTime:new Date().toISOString(),passExpiresAt:p.expires_at,lifetime:!!p.lifetime,qualified:c.qualified,code:code?.code,cacheTtlSeconds:300});
+  res.json({serverTime:new Date().toISOString(),passExpiresAt:p.expires_at,lifetime:!!p.lifetime&&d.iap_allowed,qualified:c.qualified,code:code?.code,cacheTtlSeconds:300});
  }catch(e){next(e)}
 });
 post('/v1/ads/challenge',async(c,r)=>{
@@ -234,7 +252,7 @@ app.get('/v1/ads/ssv',async(r,res,next)=>{
 });
 post('/v1/batch/authorize',async(c,r)=>{
  const d=await device(c,r.uid);
- const pass=await one(c,"SELECT 1 FROM entitlement_passes WHERE device_id=$1 AND (source='iap' OR expires_at>now()) LIMIT 1",[d.id]);
+ const pass=await one(c,"SELECT 1 FROM entitlement_passes WHERE device_id=$1 AND ((source='iap' AND $2) OR (source='referral' AND expires_at>now())) LIMIT 1",[d.id,d.iap_allowed]);
  if(pass) return {authorized:true,source:'pass'};
  const reward=await one(c,'UPDATE api_ad_rewards a SET used_at=now() FROM api_challenges c WHERE a.nonce=c.nonce AND a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL AND a.verified_at>now()-interval \'20 minutes\' RETURNING a.nonce',[r.body.nonce??'',r.uid]);
  if(!reward) fail('REWARD_REQUIRED',403);
@@ -247,6 +265,7 @@ const verifyPurchase=async(c,r,p)=>{
  if(old && old.device_id!==d.id) fail('PURCHASE_BOUND',409);
  await c.query('INSERT INTO api_purchases(token_hash,device_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[th,d.id]);
  await c.query("INSERT INTO entitlement_passes(device_id,source,milestone) VALUES($1,'iap',0) ON CONFLICT DO NOTHING",[d.id]);
+ await c.query('UPDATE device_accounts SET iap_verified=true WHERE user_id=$1 AND device_id=$2',[r.uid,d.id]);
  return {lifetime:true};
 };
 verifyPurchase.prepare=async r=>{
@@ -255,7 +274,10 @@ verifyPurchase.prepare=async r=>{
  const client=await google.getClient();
  const base='https://androidpublisher.googleapis.com/androidpublisher/v3/applications/'+env.ANDROID_PACKAGE+'/purchases/products/remove_ads_lifetime/tokens/'+encodeURIComponent(token);
  const {data}=await client.request({url:base,timeout:10000});
- if(data.purchaseState!==0 || data.obfuscatedExternalAccountId!==hash(r.uid)) fail('PURCHASE_INVALID',403);
+ const d=await device(pool,r.uid);
+ const accounts=await pool.query('SELECT user_id FROM device_accounts WHERE device_id=$1',[d.id]);
+ const allowed=[r.uid,d.user_id,...accounts.rows.map(a=>a.user_id)];
+ if(data.purchaseState!==0 || !allowed.some(id=>hash(id)===data.obfuscatedExternalAccountId)) fail('PURCHASE_INVALID',403);
  if(data.acknowledgementState!==1) await client.request({url:base+':acknowledge',method:'POST',data:{},timeout:10000});
 };
 post('/v1/iap/verify',verifyPurchase);
