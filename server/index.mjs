@@ -100,7 +100,7 @@ function post(path,fn){
   }catch(e){next(e)}
  });
 }
-app.get('/health',(_,res)=>res.json({ok:true}));
+app.get('/health',(_,res)=>res.json({ok:true,deviceSessionRecovery:1}));
 post('/v1/challenges',async(c,r)=>{
  const {action,appSetId}=r.body;
  if(!['register','claim','qualify','ad'].includes(action)) fail('INVALID_ACTION');
