@@ -186,18 +186,9 @@ proofHandler('qualify',async(c,r)=>{
  // Default gate requires 24h. A cleanup claim alone cannot prove a real OS action.
  if(!event.aged) fail('WAIT_24H',409);
  await c.query('SELECT id FROM devices WHERE id=$1 FOR UPDATE',[event.inviter_id]);
- const counts=await one(c,"SELECT count(*)::int AS total,count(*) FILTER (WHERE qualified_at >= date_trunc('day',now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul')::int AS daily FROM referral_events WHERE inviter_id=$1 AND status='qualified'",[event.inviter_id]);
- if(counts.total>=30 || counts.daily>=3){
-  await c.query("UPDATE referral_events SET status='rejected',flag='INVITER_CAP' WHERE id=$1",[event.id]);
-  return {status:'rejected',flag:'INVITER_CAP'};
- }
+ const counts=await one(c,"SELECT count(*)::int AS total FROM referral_events WHERE inviter_id=$1 AND status='qualified'",[event.inviter_id]);
  await c.query("UPDATE referral_events SET status='qualified',qualified_at=now() WHERE id=$1",[event.id]);
- const m=milestone(counts.total+1);
- let issued=false;
- if((counts.total+1)%3===0){
-  await c.query("INSERT INTO entitlement_passes(device_id,source,milestone,expires_at) VALUES($1,'referral',$2,now()+interval '14 days') ON CONFLICT DO NOTHING",[event.inviter_id,m]);
-  issued=true;
- }
+ const issued=counts.total+1===3;
  return {status:'qualified',passIssued:issued};
 });
 app.get('/v1/entitlements/status',auth,async(r,res,next)=>{
@@ -206,7 +197,7 @@ app.get('/v1/entitlements/status',auth,async(r,res,next)=>{
   const p=await one(pool,"SELECT max(expires_at) FILTER (WHERE source='referral') AS expires_at, bool_or(source='iap') AS lifetime FROM entitlement_passes WHERE device_id=$1",[d.id]);
   const c=await one(pool,"SELECT count(*)::int AS qualified FROM referral_events WHERE inviter_id=$1 AND status='qualified'",[d.id]);
   const code=await one(pool,'SELECT code FROM referral_codes WHERE device_id=$1',[d.id]);
-  res.json({serverTime:new Date().toISOString(),passExpiresAt:p.expires_at,lifetime:!!p.lifetime&&d.iap_allowed,qualified:c.qualified,code:code?.code,cacheTtlSeconds:300});
+  res.json({serverTime:new Date().toISOString(),passExpiresAt:p.expires_at,lifetime:c.qualified>=3 || (!!p.lifetime&&d.iap_allowed),qualified:c.qualified,code:code?.code,cacheTtlSeconds:300});
  }catch(e){next(e)}
 });
 post('/v1/ads/challenge',async(c,r)=>{
@@ -252,6 +243,8 @@ app.get('/v1/ads/ssv',async(r,res,next)=>{
 });
 post('/v1/batch/authorize',async(c,r)=>{
  const d=await device(c,r.uid);
+ const referrals=await one(c,"SELECT count(*)::int AS total FROM referral_events WHERE inviter_id=$1 AND status='qualified'",[d.id]);
+ if(referrals.total>=3) return {authorized:true,source:'referral'};
  const pass=await one(c,"SELECT 1 FROM entitlement_passes WHERE device_id=$1 AND ((source='iap' AND $2) OR (source='referral' AND expires_at>now())) LIMIT 1",[d.id,d.iap_allowed]);
  if(pass) return {authorized:true,source:'pass'};
  const reward=await one(c,'UPDATE api_ad_rewards a SET used_at=now() FROM api_challenges c WHERE a.nonce=c.nonce AND a.nonce=$1 AND c.user_id=$2 AND a.used_at IS NULL AND a.verified_at>now()-interval \'20 minutes\' RETURNING a.nonce',[r.body.nonce??'',r.uid]);
